@@ -67,8 +67,9 @@ def _save_config(cfg):
     try:
         with open(_config_path(), "w", encoding="utf-8") as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
+    except Exception as e:
+        import sys
+        print(f"[ConfigSaveError] {e}", file=sys.stderr)
 
 
 # ============================================================
@@ -980,6 +981,17 @@ class App:
     def _change_output_dir(self):
         d = filedialog.askdirectory(title="选择输出目录", initialdir=self.output_dir)
         if d:
+            # 规范化路径
+            d = os.path.abspath(d)
+            try:
+                os.makedirs(d, exist_ok=True)
+            except Exception as e:
+                self._log(f"无法使用该目录: {e}", "error")
+                return
+            if not os.access(d, os.W_OK):
+                self._log(f"目录无写入权限: {d}", "error")
+                return
+            old = self.output_dir
             self.output_dir = d
             self.out_dir_label.configure(text=d)
             target_ext = AUDIO_FORMATS[self.default_output_fmt]["ext"]
@@ -987,7 +999,7 @@ class App:
                 orig_name = os.path.basename(info.get("original_path", src))
                 out_name = os.path.splitext(orig_name)[0] + target_ext
                 info["dst"] = os.path.join(self.output_dir, out_name)
-            self._log(f"输出目录已更改为: {d}")
+            self._log(f"输出目录已更改: {old} → {d}")
             self._save_config()
 
     # ---- 格式选择器 ----
@@ -1178,12 +1190,13 @@ class App:
 
                     info["status"] = "转换中"
                     self.root.after(0, lambda n=orig_name: self._update_tree_item(n, "转换中..."))
+                    self.root.after(0, lambda d=dst: self._log(f"  输出路径: {os.path.dirname(d)}"))
                     self.engine.convert(src, dst, output_fmt=output_fmt,
                                         progress=progress_cb, log=log_cb,
                                         cancel_flag=self._cancel_flag)
                     info["status"] = "已完成"
                     self.root.after(0, lambda n=orig_name: self._update_tree_item(n, f"已完成 ✓"))
-                    self._log(f"成功: {orig_name}", "success")
+                    self._log(f"成功: {orig_name} → {os.path.basename(dst)}", "success")
                     done += 1
                     self.root.after(0, lambda d=done: self.progress.configure(value=d * 100))
                 except Exception as e:
